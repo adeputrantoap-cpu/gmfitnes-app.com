@@ -1,0 +1,17 @@
+<svg width="300px" height="600px" viewBox="0 0 300 600" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <linearGradient id="femaleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" style="stop-color:#d63384;stop-opacity:0.8" />
+            <stop offset="100%" style="stop-color:#a51f5f;stop-opacity:1" />
+        </linearGradient>
+    </defs>
+    <g fill="url(#femaleGrad)" fill-rule="evenodd" opacity="0.9">
+        <path d="M150,20 C135,20 120,35 120,55 C120,75 135,90 150,90 C165,90 180,75 180,55 C180,35 165,20 150,20 Z"/>
+        <path d="M140,88 L160,88 L165,110 L135,110 Z"/>
+        <path d="M120,110 L180,110 C200,115 210,130 205,160 C200,190 190,210 210,250 C220,270 220,290 210,320 L190,360 L110,360 L90,320 C80,290 80,270 90,250 C110,210 100,190 95,160 C90,130 100,115 120,110 Z"/>
+        <path d="M95,160 C75,165 60,180 60,210 L65,350 L85,350 L90,250"/>
+        <path d="M205,160 C225,165 240,180 240,210 L235,350 L215,350 L210,250"/>
+        <path d="M110,360 L135,360 L140,460 L135,580 L110,580 L115,460 L90,360 Z"/>
+        <path d="M190,360 L165,360 L160,460 L165,580 L190,580 L185,460 L210,360 Z"/>
+    </g>
+</svg>

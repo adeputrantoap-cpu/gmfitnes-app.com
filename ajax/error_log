@@ -1,0 +1,24 @@
+[10-Feb-2026 20:50:45 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52
+[10-Feb-2026 20:50:49 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52
+[10-Feb-2026 20:50:52 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52
+[10-Feb-2026 20:50:53 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52
+[10-Feb-2026 20:51:14 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52
+[10-Feb-2026 20:51:15 Asia/Jakarta] PHP Fatal error:  Uncaught Error: Call to undefined function str_starts_with() in /home/gmft9639/public_html/ajax/search_member.php:52
+Stack trace:
+#0 {main}
+  thrown in /home/gmft9639/public_html/ajax/search_member.php on line 52

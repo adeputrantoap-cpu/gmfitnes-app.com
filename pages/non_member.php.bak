@@ -1,0 +1,761 @@
+<?php
+date_default_timezone_set('Asia/Jakarta');
+
+// --- 1. INISIALISASI VARIABEL AGAR FORM TIDAK KOSONG ---
+// Kita siapkan variabel kosong di awal, atau ambil dari POST jika form baru saja dikirim
+$val_nama   = $_POST['nama_tamu'] ?? '';
+$val_hp     = $_POST['hp_tamu'] ?? '';
+$val_alamat = $_POST['alamat'] ?? '';
+$val_jenis  = $_POST['jenis'] ?? 'Umum';
+
+// --- LOGIKA AUTO CHECKOUT ---
+// Mengubah semua tamu yang masih 'Inside' dari tanggal kemarin dan sebelumnya menjadi 'Pulang'
+$tgl_sekarang = date('Y-m-d');
+mysqli_query($conn, "UPDATE kehadiran_non_member 
+                     SET status = 'Pulang' 
+                     WHERE status = 'Inside' 
+                     AND DATE(tgl_hadir) < '$tgl_sekarang'");
+
+// --- PROSES INPUT & TRANSAKSI NON MEMBER ---
+if (isset($_POST['proses_bayar_non_member'])) {
+    // 1. Ambil Data Input Form
+    $nama_tamu = mysqli_real_escape_string($conn, $_POST['nama_tamu']);
+    $jenis     = mysqli_real_escape_string($conn, $_POST['jenis']);
+    $hp_tamu   = mysqli_real_escape_string($conn, $_POST['hp_tamu']);
+    $alamat    = mysqli_real_escape_string($conn, $_POST['alamat']);
+    
+    $id_paket    = (int)$_POST['id_paket'];
+    $harga_paket = (float)$_POST['harga_paket'];
+    $biaya_admin = (float)($_POST['biaya_admin'] ?? 0);
+    $diskon      = (float)($_POST['diskon_nominal'] ?? 0);
+    $total_bayar = (float)$_POST['total_akhir'];
+    $metode      = mysqli_real_escape_string($conn, $_POST['metode_pembayaran']);
+    $uang_bayar  = (float)$_POST['input_uang_bayar']; // Dari input modal
+    $kembalian   = (float)$_POST['input_uang_kembalian']; // Dari perhitungan modal
+
+    // 2. Ambil Settingan Paket (Durasi & Komisi Trainer)
+    $q_master = mysqli_query($conn, "SELECT durasi_hari, harga_trainer FROM master_paket WHERE id = '$id_paket'");
+    $d_master = mysqli_fetch_assoc($q_master);
+    $durasi      = $d_master['durasi_hari'] ?? 1;
+    $base_komisi = $d_master['harga_trainer'] ?? 0;
+
+    // 3. Logic Trainer (NULL jika kosong)
+    $tr_pt_id  = !empty($_POST['tr_pt_id']) ? "'".mysqli_real_escape_string($conn, $_POST['tr_pt_id'])."'" : "NULL";
+    $tr_kls_id = !empty($_POST['tr_kls_id']) ? "'".mysqli_real_escape_string($conn, $_POST['tr_kls_id'])."'" : "NULL";
+
+    // 4. Info Admin & Waktu
+    $admin_id   = $_SESSION['id_user'] ?? 0; 
+    $admin_nama = $_SESSION['nama_lengkap'] ?? 'Admin';
+    $waktu      = date('Y-m-d H:i:s');
+    $notrans    = "TRX-NM-" . date('YmdHis');
+
+    mysqli_begin_transaction($conn);
+
+    try {
+        // --- PROSES 1: Simpan Kehadiran ---
+        $q_hadir = "INSERT INTO kehadiran_non_member (nama, jenis, no_hp, alamat, tgl_hadir, admin_input, status) 
+                    VALUES ('$nama_tamu', '$jenis', '$hp_tamu', '$alamat', '$waktu', '$admin_nama', 'Inside')";
+        mysqli_query($conn, $q_hadir);
+        $last_non_member_id = mysqli_insert_id($conn);
+
+        // --- PROSES 2: Simpan Transaksi ---
+        $tgl_mulai   = date('Y-m-d');
+        $tgl_selesai = date('Y-m-d', strtotime("+$durasi days")); 
+
+        $q_trx = "INSERT INTO transaksi (
+                    id_transaksi, non_member_id, paket_id, harga_paket, biaya_admin, diskon, 
+                    total_bayar, uang_bayar, kembalian, metode_pembayaran, tgl_bayar, 
+                    tgl_mulai, tgl_selesai, jenis_beli, trainer_pt_id, trainer_kelas_id, 
+                    base_komisi, admin_id
+                  ) VALUES (
+                    '$notrans', '$last_non_member_id', '$id_paket', '$harga_paket', '$biaya_admin', '$diskon', 
+                    '$total_bayar', '$uang_bayar', '$kembalian', '$metode', '$waktu', 
+                    '$tgl_mulai', '$tgl_selesai', 'Baru', $tr_pt_id, $tr_kls_id, 
+                    '$base_komisi', '$admin_id'
+                  )";
+        
+        if (mysqli_query($conn, $q_trx)) {
+            mysqli_commit($conn);
+            echo "<script>
+                document.addEventListener('DOMContentLoaded', function() {
+                    Swal.fire({ title: 'Berhasil!', text: 'Transaksi $notrans Berhasil Disimpan', icon: 'success' })
+                    .then(() => { window.location.href='index.php?page=checkin&tab=nonmember'; });
+                });
+            </script>";
+        } else {
+            throw new Exception(mysqli_error($conn));
+        }
+
+    } catch (Exception $e) {
+        mysqli_rollback($conn);
+        $msg = addslashes($e->getMessage());
+        echo "<script>
+            document.addEventListener('DOMContentLoaded', function() {
+                Swal.fire('Gagal Simpan', '$msg', 'error');
+            });
+        </script>";
+    }
+}
+
+// --- PROSES PULANG (NEW) ---
+if (isset($_GET['pulang_tamu'])) {
+    $id_tamu = mysqli_real_escape_string($conn, $_GET['pulang_tamu']);
+    $upd = mysqli_query($conn, "UPDATE kehadiran_non_member SET status='Pulang' WHERE id='$id_tamu'");
+    if ($upd) {
+        echo "<script>window.location.href='index.php?page=checkin&tab=nonmember';</script>";
+    }
+}
+
+// --- PROSES PULANGKAN SEMUA (NEW) ---
+if (isset($_POST['pulang_semua'])) {
+    $tgl_hari_ini = date('Y-m-d');
+    // Hanya memulangkan yang statusnya 'Inside' dan hadir di hari ini
+    $upd_all = mysqli_query($conn, "UPDATE kehadiran_non_member SET status='Pulang' WHERE status='Inside' AND DATE(tgl_hadir) = '$tgl_hari_ini'");
+    
+    if ($upd_all) {
+        echo "<script>
+            Swal.fire({ title: 'Berhasil!', text: 'Semua tamu telah dipulangkan.', icon: 'success', timer: 1500, showConfirmButton: false })
+            .then(() => { window.location.href='index.php?page=checkin&tab=nonmember'; });
+        </script>";
+    }
+}
+
+// --- PROSES HAPUS NON MEMBER ---
+if (isset($_GET['hapus_tamu'])) {
+    $id_tamu = mysqli_real_escape_string($conn, $_GET['hapus_tamu']);
+    mysqli_query($conn, "DELETE FROM kehadiran_non_member WHERE id='$id_tamu'");
+    echo "<script>window.location.href='index.php?page=checkin&tab=nonmember';</script>";
+}
+
+// --- LOGIKA FILTER TANGGAL ---
+$tgl_awal  = isset($_GET['tgl_awal']) ? mysqli_real_escape_string($conn, $_GET['tgl_awal']) : date('Y-m-d');
+$tgl_akhir = isset($_GET['tgl_akhir']) ? mysqli_real_escape_string($conn, $_GET['tgl_akhir']) : date('Y-m-d');
+
+// Hitung Total Non Member Berdasarkan Filter
+$q_count = mysqli_query($conn, "SELECT COUNT(*) as total FROM kehadiran_non_member WHERE DATE(tgl_hadir) BETWEEN '$tgl_awal' AND '$tgl_akhir'");
+$d_count = mysqli_fetch_assoc($q_count);
+$total_tamu = $d_count['total'];
+?>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<div class="container-fluid">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-4">
+        <h3 class="mb-1 mb-md-0 fw-bold text-primary">
+            <i class="fas fa-qrcode me-2"></i>Check In / Out
+        </h3>
+        <span class="badge bg-dark px-3 py-2 fw-normal mt-2 mt-md-0 align-self-start align-self-md-center" style="font-size: 0.85rem;">
+            <i class="far fa-calendar-alt me-2"></i><?= date('l, d F Y'); ?>
+        </span>
+    </div>
+
+    <ul class="nav nav-pills mb-4 bg-white p-2 rounded shadow-sm flex-nowrap" id="checkinTab" role="tablist" style="overflow-x: auto; white-space: nowrap;">
+        <li class="nav-item">
+            <button class="nav-link active fw-bold" id="tap-tab" data-bs-toggle="tab" data-bs-target="#tab-tap" type="button">
+                <i class="fas fa-id-card me-2"></i>Scan Kartu
+            </button>
+        </li>
+        <li class="nav-item ms-2">
+            <button class="nav-link fw-bold" id="nonmember-tab" data-bs-toggle="tab" data-bs-target="#tab-nonmember" type="button">
+                <i class="fas fa-user-friends me-2"></i>Non Member
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content border-0 p-4 bg-white shadow-sm rounded-3">
+        
+        <div class="tab-pane fade show active" id="tab-tap">
+            <div class="text-center py-5">
+                <div class="mb-4">
+                    <i class="fas fa-external-link-alt fa-4x text-primary mb-3"></i>
+                </div>
+                <h3 class="fw-bold">MODE SCAN MANDIRI</h3>
+                <p class="text-muted">Gunakan halaman khusus untuk melakukan scan kartu member tanpa login admin.</p>
+                
+                <div class="mt-4">
+                    <a href="self_scan.php" target="_blank" class="btn btn-primary btn-lg px-5 py-3 rounded-pill fw-bold shadow">
+                        <i class="fas fa-qrcode me-2"></i> Buka Halaman Scan Kartu
+                    </a>
+                </div>
+                
+                <div class="mt-4 small text-secondary">
+                    <i class="fas fa-info-circle me-1"></i> Tips: Halaman scan kartu bisa dibuka di perangkat/monitor berbeda.
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tab-nonmember">
+            <form method="POST" id="formNonMember">
+                <div class="row g-4 mb-4">
+                    <div class="col-md-7">
+                        <div class="card bg-light border-0 shadow-sm h-100">
+                            <div class="card-body">
+                                <h6 class="fw-bold mb-3 text-primary"><i class="fas fa-user-edit me-2"></i>Data Pengunjung</h6>
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label class="small fw-bold">Nama Tamu</label>
+                                        <input type="text" name="nama_tamu" id="nama_tamu" class="form-control" 
+                                            value="<?= htmlspecialchars($val_nama) ?>" required placeholder="Nama Lengkap">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="small fw-bold">No. WhatsApp</label>
+                                        <input type="number" name="hp_tamu" class="form-control" 
+                                            value="<?= htmlspecialchars($val_hp) ?>" placeholder="08xxxxx">
+                                    </div>
+                                    <div class="col-md-8">
+                                        <label class="small fw-bold">Alamat</label>
+                                        <input type="text" name="alamat" class="form-control" 
+                                            value="<?= htmlspecialchars($val_alamat) ?>" placeholder="Alamat Domisili">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="small fw-bold">Kategori</label>
+                                        <select name="jenis" class="form-select" required>
+                                            <option value="Umum" <?= $val_jenis == 'Umum' ? 'selected' : '' ?>>Umum</option>
+                                            <option value="Pelajar" <?= $val_jenis == 'Pelajar' ? 'selected' : '' ?>>Pelajar</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-12">
+                                        <label class="small fw-bold text-danger">Paket Latihan</label>
+                                        <div id="paket_terpilih_display" class="p-3 border rounded bg-white d-flex justify-content-between align-items-center shadow-sm">
+                                            <span class="<?= empty($_POST['id_paket']) ? 'text-muted' : 'fw-bold text-primary' ?>" id="nama_paket_label">
+                                                <i class="fas fa-info-circle me-1"></i> 
+                                                <?php 
+                                                if(!empty($_POST['id_paket'])) {
+                                                    echo "Paket ID: ".$_POST['id_paket']." (Terpilih)";
+                                                } else {
+                                                    echo "Belum ada paket dipilih...";
+                                                }
+                                                ?>
+                                            </span>
+                                            <button type="button" class="btn btn-sm btn-danger px-3" data-bs-toggle="modal" data-bs-target="#modalPilihPaket">
+                                                <i class="fas fa-search me-1"></i> Pilih Paket
+                                            </button>
+                                        </div>
+                                        <input type="hidden" name="id_paket" id="pilih_paket" value="<?= $_POST['id_paket'] ?? '' ?>" required>
+                                        <input type="hidden" name="harga_paket" value="<?= $_POST['harga_paket'] ?? 0 ?>">
+                                    </div>
+
+                                    <div class="col-md-12">
+                                        <label class="small fw-bold text-success">Trainer</label>
+                                        <input type="hidden" name="tr_pt_id" id="val_tr_pt_id" value="<?= $_POST['tr_pt_id'] ?? '' ?>">
+                                        <input type="hidden" name="tr_kls_id" id="val_tr_kls_id" value="<?= $_POST['tr_kls_id'] ?? '' ?>">
+                                        
+                                        <select id="trainer_display_box" class="form-select bg-light" disabled>
+                                            <option value="">
+                                                <?= !empty($_POST['tr_pt_id']) ? "Trainer Terpilih (ID: ".$_POST['tr_pt_id'].")" : "Tanpa Trainer" ?>
+                                            </option>
+                                        </select>
+                                        <small class="text-muted italic">*Trainer otomatis terisi berdasarkan paket yang dipilih.</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-5">
+                        <div class="card border-primary shadow-sm h-100">
+                            <div class="card-body">
+                                <h6 class="fw-bold mb-3"><i class="fas fa-receipt me-2"></i>Rincian Pembayaran</h6>
+                                <table class="table table-sm table-borderless">
+                                    <tr>
+                                        <td>Harga Paket</td>
+                                        <td class="text-end fw-bold" id="txt_harga">Rp 0</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Biaya Admin</td>
+                                        <td>
+                                            <input type="number" name="biaya_admin" id="input_admin" class="form-control form-control-sm text-end" 
+                                                value="0" onfocus="if(this.value=='0')this.value=''" onblur="if(this.value=='')this.value='0'" oninput="hitungTotal()">
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>Biaya Tambahan</td>
+                                        <td>
+                                            <input type="number" name="biaya_tambahan" id="input_tambahan" class="form-control form-control-sm text-end" 
+                                                value="0" onfocus="if(this.value=='0')this.value=''" onblur="if(this.value=='')this.value='0'" oninput="hitungTotal()">
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>Diskon (Rp)</td>
+                                        <td>
+                                            <input type="number" name="diskon_nominal" id="input_diskon" class="form-control form-control-sm text-end text-danger" 
+                                                value="0" onfocus="if(this.value=='0')this.value=''" onblur="if(this.value=='')this.value='0'" oninput="hitungTotal()">
+                                        </td>
+                                    </tr>
+                                    <tr class="border-top">
+                                        <td class="fw-bold fs-5">TOTAL</td>
+                                        <td class="text-end fw-bold fs-5 text-primary" id="txt_total">Rp 0</td>
+                                    </tr>
+                                </table>
+
+                                <input type="hidden" name="harga_paket" id="val_harga" value="0">
+                                <input type="hidden" name="total_akhir" id="val_total" value="0">
+
+                                <button type="button" onclick="bukaModalBayar()" class="btn btn-success btn-lg w-100 fw-bold mt-3 py-3">
+                                    <i class="fas fa-money-bill-wave me-2"></i> BAYAR SEKARANG
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal fade" id="modalBayar" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content border-0 shadow-lg">
+                            <div class="modal-header bg-success text-white">
+                                <h5 class="modal-title fw-bold">Selesaikan Pembayaran</h5>
+                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body p-4">
+                                <div class="mb-3">
+                                    <label class="small fw-bold d-block mb-3 text-center">Pilih Metode Pembayaran</label>
+                                    <div class="row g-2">
+                                        <div class="col-4">
+                                            <input type="radio" class="btn-check" name="metode_pembayaran" id="meto_cash" value="Cash" checked>
+                                            <label class="btn btn-outline-primary w-100 py-3" for="meto_cash">
+                                                <i class="fas fa-money-bill-wave fa-2x d-block mb-2"></i>
+                                                <span class="fw-bold">Cash</span>
+                                            </label>
+                                        </div>
+                                        <div class="col-4">
+                                            <input type="radio" class="btn-check" name="metode_pembayaran" id="meto_transfer" value="Transfer">
+                                            <label class="btn btn-outline-primary w-100 py-3" for="meto_transfer">
+                                                <i class="fas fa-university fa-2x d-block mb-2"></i>
+                                                <span class="fw-bold">Transfer</span>
+                                            </label>
+                                        </div>
+                                        <div class="col-4">
+                                            <input type="radio" class="btn-check" name="metode_pembayaran" id="meto_qris" value="QRIS">
+                                            <label class="btn btn-outline-primary w-100 py-3" for="meto_qris">
+                                                <i class="fas fa-qrcode fa-2x d-block mb-2"></i>
+                                                <span class="fw-bold">QRIS</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="fw-bold">Uang Diterima</label>
+                                    <input type="number" id="uang_diterima" class="form-control form-control-lg fw-bold text-success" placeholder="0">
+                                    
+                                    <input type="hidden" name="input_uang_bayar" id="hidden_uang_bayar" value="0">
+                                    <input type="hidden" name="input_uang_kembalian" id="hidden_uang_kembalian" value="0">
+                                    
+                                    <div class="mt-2">
+                                        <button type="button" onclick="uangPas()" class="btn btn-sm btn-outline-dark">Uang Pas</button>
+                                    </div>
+                                </div>
+                                <div class="alert alert-warning py-3 border-0">
+                                    <h6 class="mb-0 fw-bold d-flex justify-content-between">
+                                        Kembalian: <span id="txt_kembalian">Rp 0</span>
+                                    </h6>
+                                </div>
+                            </div>
+                            <div class="modal-footer bg-light">
+                                <button type="submit" name="proses_bayar_non_member" class="btn btn-success btn-lg w-100 fw-bold shadow">
+                                    <i class="fas fa-check-circle me-2"></i>KONFIRMASI LUNAS
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </form>
+
+            <hr class="my-4">
+
+            <div class="card border-0 bg-light mb-3">
+                <div class="card-body py-2">
+                    <form method="GET" class="row g-2 align-items-end">
+                        <input type="hidden" name="page" value="checkin">
+                        <input type="hidden" name="tab" value="nonmember">
+                        <div class="col-md-3">
+                            <label class="small fw-bold">Dari Tanggal</label>
+                            <input type="date" name="tgl_awal" class="form-control form-control-sm" value="<?= $tgl_awal ?>">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="small fw-bold">Sampai Tanggal</label>
+                            <input type="date" name="tgl_akhir" class="form-control form-control-sm" value="<?= $tgl_akhir ?>">
+                        </div>
+                        <div class="col-md-2">
+                            <button type="submit" class="btn btn-dark btn-sm w-100 fw-bold">
+                                <i class="fas fa-filter me-1"></i> Filter
+                            </button>
+                        </div>
+                        <div class="col-md-2">
+                            <a href="index.php?page=checkin&tab=nonmember" class="btn btn-outline-secondary btn-sm w-100 fw-bold">
+                                <i class="fas fa-undo me-1"></i> Reset
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0">Riwayat Tamu (<?= date('d M Y', strtotime($tgl_awal)) ?> s/d <?= date('d M Y', strtotime($tgl_akhir)) ?>)</h6>
+                
+                <?php 
+                // Tombol muncul hanya jika filter tanggal adalah hari ini
+                if($tgl_awal == date('Y-m-d') && $tgl_akhir == date('Y-m-d')): 
+                ?>
+                <form method="POST" id="formPulangSemua">
+                    <button type="button" onclick="konfirmasiPulangSemua()" class="btn btn-outline-danger btn-sm fw-bold">
+                        <i class="fas fa-door-open me-1"></i> Pulangkan Semua Tamu Hari Ini
+                    </button>
+                    <input type="hidden" name="pulang_semua" value="1">
+                </form>
+                <?php endif; ?>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Waktu Hadir</th>
+                            <th>Nama Tamu</th>
+                            <th>Status</th>
+                            <th>No. HP</th>
+                            <th>Alamat</th>
+                            <th>Jenis</th> <th>Admin</th>
+                            <th class="text-center">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tbody>
+                            <?php
+                            $q_tamu = mysqli_query($conn, "SELECT * FROM kehadiran_non_member 
+                                                        WHERE DATE(tgl_hadir) BETWEEN '$tgl_awal' AND '$tgl_akhir' 
+                                                        ORDER BY tgl_hadir DESC");
+                            
+                            if(mysqli_num_rows($q_tamu) > 0) {
+                                while($t = mysqli_fetch_assoc($q_tamu)) {
+                                    $hp = $t['no_hp'];
+                                    if(substr($hp, 0, 1) == '0') { $hp = '62' . substr($hp, 1); }
+                                    $wa_link = "https://wa.me/" . $hp;
+                                    
+                                    $status = $t['status'] ?? 'Inside';
+                                    $badge = ($status == 'Inside') ? 'bg-success' : 'bg-secondary';
+                            ?>
+                            <tr>
+                                <td class="fw-bold text-primary"><?= date('d/m/y H:i', strtotime($t['tgl_hadir'])) ?></td>
+                                <td class="fw-bold"><?= $t['nama'] ?></td>
+                                <td><span class="badge <?= $badge ?>"><?= $status ?></span></td>
+                                <td><?= $t['no_hp'] ?></td>
+                                <td><small><?= mb_strimwidth($t['alamat'], 0, 20, "...") ?></small></td>
+                                <td><span class="badge border text-dark fw-normal"><?= $t['jenis'] ?? 'Umum' ?></span></td> 
+                                <td><small><?= $t['admin_input'] ?></small></td>
+                                <td class="text-center">
+                                    <a href="<?= $wa_link ?>" target="_blank" class="btn btn-xs btn-success"><i class="fab fa-whatsapp"></i></a>
+                                    <button onclick="hapusTamu('<?= $t['id'] ?>', '<?= $t['nama'] ?>')" class="btn btn-xs btn-danger"><i class="fas fa-trash"></i></button>
+                                </td>
+                            </tr>
+                            <?php 
+                                } // Penutup while
+                            } // Penutup if
+                            else { // Ini adalah baris yang tadinya error karena tidak ada penutup if/while di atasnya
+                            ?>
+                            <tr>
+                                <td colspan="8" class="text-center py-4">Data tidak ditemukan pada periode ini.</td>
+                            </tr>
+                            <?php } ?>
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalPilihPaket" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title fw-bold"><i class="fas fa-box-open me-2"></i>Pilih Paket Non-Member</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body bg-light p-4">
+                <div class="row g-3">
+                    <?php 
+                    $q_pkt = mysqli_query($conn, "SELECT p.*, 
+                            u1.nama_lengkap as nama_trainer_pt, 
+                            u2.nama_lengkap as nama_trainer_kelas 
+                            FROM master_paket p
+                            LEFT JOIN users u1 ON p.trainer_pt_id = u1.id
+                            LEFT JOIN users u2 ON p.trainer_kelas_id = u2.id
+                            ORDER BY p.nama_paket ASC");
+
+                    while($p = mysqli_fetch_assoc($q_pkt)): 
+                        // 1. Ambil ID Trainer secara terpisah
+                        $pt_id = $p['trainer_pt_id'] ?? '';
+                        $kls_id = $p['trainer_kelas_id'] ?? '';
+                        
+                        // 2. LOGIKA PERBAIKAN: Definisikan $tr_nama agar tidak Undefined
+                        $names = [];
+                        if(!empty($p['nama_trainer_pt'])) $names[] = "PT: " . $p['nama_trainer_pt'];
+                        if(!empty($p['nama_trainer_kelas'])) $names[] = "Kelas: " . $p['nama_trainer_kelas'];
+                        
+                        // Inilah variabel yang menyebabkan error tadi
+                        $tr_nama = !empty($names) ? implode(" & ", $names) : 'Tanpa Trainer';
+                    ?>
+                    <div class="col-md-6 mb-3">
+                        <?php 
+                            // Siapkan data dalam bentuk array agar bersih saat di-encode ke JS
+                            $js_nama_paket = json_encode($p['nama_paket'] ?? 'Tanpa Nama');
+                            $js_tr_nama = json_encode($tr_nama ?? 'Tanpa Trainer');
+                        ?>
+                        <div class="card h-100 shadow-sm border-0 card-paket" style="cursor:pointer;" 
+                            onclick='pilihPaket("<?= $p['id'] ?>", <?= $js_nama_paket ?>, "<?= (int)$p['harga'] ?>", "<?= $pt_id ?>", "<?= $kls_id ?>", <?= $js_tr_nama ?>)'>
+                            
+                            <div class="card-body">
+                                <h6 class="fw-bold text-dark mb-1"><?= htmlspecialchars($p['nama_paket']) ?></h6>
+                                <h5 class="text-primary fw-bold mb-3">Rp <?= number_format($p['harga']) ?></h5>
+                                
+                                <div class="p-2 bg-white rounded border mb-2">
+                                    <small class="d-block text-muted"><b>Detail Trainer:</b></small>
+                                    <small class="d-block"><span class="badge bg-light text-dark"><?= htmlspecialchars($tr_nama) ?></span></small>
+                                    <small class="d-block text-muted" style="font-size: 10px;">
+                                        Sesi PT: <?= (int)$p['sesi_pt'] ?> | Sesi Kelas: <?= (int)$p['sesi_kelas'] ?>
+                                    </small>
+                                </div>
+                                <small class="text-muted"><i class="far fa-clock me-1"></i>Masa Aktif: <?= (int)$p['durasi_hari'] ?> Hari</small>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endwhile; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+<script>
+    // --- 1. FUNGSI CRUD & MODAL TAMU ---
+    function prosesPulang(id, nama) {
+        Swal.fire({
+            title: 'Konfirmasi Pulang',
+            text: "Pengunjung '" + nama + "' sudah pulang?",
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#0d6efd',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Ya, Sudah Pulang',
+            cancelButtonText: 'Batal'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                window.location.href = 'index.php?page=checkin&tab=nonmember&pulang_tamu=' + id;
+            }
+        })
+    }
+
+    function konfirmasiPulangSemua() {
+        Swal.fire({
+            title: 'Pulangkan Semua?',
+            text: "Semua tamu yang masih berstatus 'Inside' hari ini akan diubah menjadi 'Pulang'.",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Ya, Pulangkan Semua',
+            cancelButtonText: 'Batal'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                document.getElementById('formPulangSemua').submit();
+            }
+        })
+    }
+
+    function hapusTamu(id, nama) {
+        Swal.fire({
+            title: 'Hapus Data?',
+            text: "Hapus tamu " + nama + "?",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            cancelButtonColor: '#3085d6',
+            confirmButtonText: 'Ya, Hapus'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                window.location.href = 'index.php?page=checkin&tab=nonmember&hapus_tamu=' + id;
+            }
+        })
+    }
+
+    // --- 2. LOGIKA TAB & INITIAL LOAD ---
+    $(document).ready(function() {
+        const urlParams = new URLSearchParams(window.location.search);
+        let tabParam = urlParams.get('tab');
+        let activeTabId = tabParam ? '#tab-' + tabParam : localStorage.getItem('activeTab_checkin_main');
+
+        if (!activeTabId) activeTabId = '#tab-tap';
+
+        const tabTrigger = document.querySelector(`button[data-bs-target="${activeTabId}"]`);
+        if (tabTrigger) {
+            const instance = bootstrap.Tab.getOrCreateInstance(tabTrigger);
+            instance.show();
+        }
+
+        hitungTotal();
+
+        $('button[data-bs-toggle="tab"]').on('shown.bs.tab', function (e) {
+            let target = $(e.target).attr('data-bs-target');
+            localStorage.setItem('activeTab_checkin_main', target);
+            if(target === '#tab-nonmember') {
+                hitungTotal();
+            }
+        });
+
+        const rfidInput = $('#rfid');
+        if(rfidInput.length){
+            rfidInput.on('keypress', function(e) {
+                if (e.which == 13 && $(this).val().length > 0) { 
+                    e.preventDefault();
+                    $(this).prop('readonly', true); 
+                    $('#form-tap').submit();
+                }
+            });
+        }
+    });
+
+    // --- 3. LOGIKA PEMBAYARAN & HARGA ---
+    
+    // Listener perubahan input biaya
+    $(document).on('input', '#input_admin, #input_diskon, #input_tambahan', function() {
+        hitungTotal();
+    });
+
+    // Listener input uang di Modal Bayar
+    $(document).on('input', '#uang_diterima', function() {
+        updateKembalian();
+    });
+
+    function hitungTotal() {
+        let harga = parseFloat($('#val_harga').val()) || 0;
+        let admin = parseFloat($('#input_admin').val()) || 0;
+        let tambahan = parseFloat($('#input_tambahan').val()) || 0;
+        let diskon = parseFloat($('#input_diskon').val()) || 0;
+
+        let total = (harga + admin + tambahan) - diskon;
+        if (total < 0) total = 0;
+
+        $('#txt_total').text('Rp ' + new Intl.NumberFormat('id-ID').format(total));
+        $('#val_total').val(total); // Update input hidden utama
+        
+        // PENTING: Update juga display total di dalam modal konfirmasi jika modal sedang terbuka
+        $('#display_total_konfirmasi').text('Rp ' + new Intl.NumberFormat('id-ID').format(total));
+        
+        updateKembalian(); 
+    }
+
+    function updateKembalian() {
+        let diterima = parseInt($('#uang_diterima').val()) || 0;
+        let total = parseInt($('#val_total').val()) || 0;
+        let kembalian = diterima - total;
+        
+        let displayKembalian = kembalian < 0 ? 0 : kembalian;
+        
+        // Update teks kembalian di UI modal
+        $('#txt_kembalian').text('Rp ' + new Intl.NumberFormat('id-ID').format(displayKembalian));
+
+        // SYNC KE INPUT HIDDEN (Agar terkirim ke PHP)
+        $('#hidden_uang_bayar').val(diterima);
+        $('#hidden_uang_kembalian').val(displayKembalian);
+
+        // Warna indikator
+        if (diterima < total && diterima > 0) {
+            $('#txt_kembalian').addClass('text-danger').removeClass('text-success');
+        } else {
+            $('#txt_kembalian').addClass('text-success').removeClass('text-danger');
+        }
+    }
+
+    function pilihPaket(id, nama, harga, pt_id, kls_id, tr_nama) {
+        $('#pilih_paket').val(id);
+        $('#nama_paket_label').html('<b><i class="fas fa-check-circle me-1"></i> ' + nama + '</b>');
+        $('#nama_paket_label').removeClass('text-muted').addClass('text-primary');
+        $('#val_harga').val(harga);
+        $('#txt_harga').text('Rp ' + new Intl.NumberFormat('id-ID').format(harga));
+
+        // Set Trainer IDs
+        $('#val_tr_pt_id').val(pt_id);
+        $('#val_tr_kls_id').val(kls_id);
+
+        $('#trainer_display_box').html('<option selected>' + tr_nama + '</option>');
+
+        hitungTotal();
+        
+        // Tutup modal pilih paket
+        const modalPilih = document.getElementById('modalPilihPaket');
+        const instance = bootstrap.Modal.getInstance(modalPilih);
+        if (instance) instance.hide();
+
+        $('body').removeClass('modal-open').css({'overflow': 'auto', 'padding-right': '0'});
+        $('.modal-backdrop').remove();
+    }
+
+    function bukaModalBayar() {
+        let idPaket = $('#pilih_paket').val();
+        let total = $('#val_total').val();
+
+        if (!idPaket || idPaket === "" || total == 0) {
+            Swal.fire('Peringatan', 'Silakan pilih paket terlebih dahulu!', 'warning');
+            return;
+        }
+
+        $('#display_total_konfirmasi').text('Rp ' + new Intl.NumberFormat('id-ID').format(total));
+        $('#modalBayar').modal('show');
+    }
+
+    function uangPas() {
+        let total = $('#val_total').val();
+        $('#uang_diterima').val(total);
+        updateKembalian();
+    }
+
+    // --- 4. LOGIKA NOTIFIKASI SWAL (PHP) ---
+    <?php if(isset($_GET['status'])): ?>
+        <?php if($_GET['status'] == 'inactive'): 
+            $id = mysqli_real_escape_string($conn, $_GET['id']);
+            $qm = mysqli_query($conn, "SELECT nama, foto FROM members WHERE member_id = '$id'");
+            $dm = mysqli_fetch_assoc($qm);
+            $nama = $dm['nama'] ?? 'Unknown';
+            $nama_file = !empty($dm['foto']) ? $dm['foto'] : 'default.png';
+            $foto_src = ($nama_file == 'default.png') ? "assets/img/default.png" : "assets/img/members/" . $nama_file;
+        ?>
+            Swal.fire({
+                title: '<span class="text-danger fw-bold">AKSES DITOLAK!</span>',
+                html: `<div class="text-center"><img src="<?= $foto_src ?>" class="rounded-circle shadow mb-3" style="width:120px; height:120px; object-fit:cover; border: 4px solid #dc3545;"><h4 class="fw-bold text-dark mb-1"><?= $nama ?></h4><p class="text-muted mb-3">ID: <?= $id ?></p><div class="alert alert-danger"><strong>Member Tidak Aktif!</strong><br>Masa aktif membership habis.</div></div>`,
+                icon: 'error',
+                showCancelButton: true,
+                confirmButtonColor: '#198754',
+                cancelButtonColor: '#6c757d',
+                confirmButtonText: 'Beli Paket',
+                cancelButtonText: 'Tutup'
+            }).then((result) => { if (result.isConfirmed) window.location.href = 'index.php?page=pembelian'; else window.location.href = 'index.php?page=checkin'; });
+
+        <?php elseif($_GET['status'] == 'not_found'): ?>
+            Swal.fire({ title: 'KARTU TIDAK DIKENALI', text: 'ID Kartu <?= htmlspecialchars($_GET['id']) ?> belum terdaftar.', icon: 'warning', timer: 3000, showConfirmButton: false }).then(() => { window.location.href = 'index.php?page=checkin'; });
+
+        <?php elseif(in_array($_GET['status'], ['checkin', 'checkout'])): 
+            $id_scr = mysqli_real_escape_string($conn, $_GET['id']);
+            $status_action = $_GET['status'];
+            $q_member = mysqli_query($conn, "SELECT nama, foto FROM members WHERE member_id = '$id_scr'");
+            $q_user = mysqli_query($conn, "SELECT nama_lengkap as nama, foto FROM users WHERE karyawan_id = '$id_scr'");
+            
+            if(mysqli_num_rows($q_member) > 0) { $d = mysqli_fetch_assoc($q_member); $folder = "members"; } 
+            else { $d = mysqli_fetch_assoc($q_user); $folder = "users"; }
+            
+            $nama_user = $d['nama'] ?? 'User';
+            $nama_file = !empty($d['foto']) ? $d['foto'] : 'default.png';
+            $foto_src = ($nama_file == 'default.png') ? "assets/img/default.png" : "assets/img/$folder/" . $nama_file;
+            $color = ($status_action == 'checkin') ? "#198754" : "#0d6efd";
+        ?>
+            Swal.fire({
+                title: `<span style="color: <?= $color ?>; font-weight: bold;">BERHASIL <?= strtoupper($status_action) ?></span>`,
+                html: `<div class="text-center"><img src="<?= $foto_src ?>" class="rounded-circle shadow mb-3" style="width:130px; height:130px; object-fit:cover; border: 4px solid <?= $color ?>;"><h4 class="fw-bold mb-1"><?= $nama_user ?></h4><div class="text-muted small mb-2">ID: <?= $id_scr ?></div><h1 class="fw-bold text-dark"><?= ($_GET['status'] == 'checkin') ? $_GET['in'] : $_GET['out'] ?></h1></div>`,
+                icon: 'success',
+                timer: 3000,
+                showConfirmButton: false
+            }).then(() => { window.location.href = 'index.php?page=checkin'; });
+        <?php endif; ?>
+    <?php endif; ?>
+</script>

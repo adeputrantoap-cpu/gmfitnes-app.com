@@ -1,0 +1,1 @@
+[02-May-2026 11:19:03 Asia/Jakarta] PHP Warning:  mysqli_connect(): (HY000/2002): No such file or directory in /home/gmft9639/public_html/config/koneksi.php on line 8

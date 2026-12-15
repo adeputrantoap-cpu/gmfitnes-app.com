@@ -1,0 +1,1 @@
+<?php echo "Server PHP Berjalan Normal!"; ?>
