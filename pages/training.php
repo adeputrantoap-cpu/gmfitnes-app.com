@@ -391,7 +391,7 @@ function renderTrainingTable($conn, $kategori) {
                     <h5 class="modal-title fw-bold"><i class="fas fa-running me-2"></i>Mulai Sesi Latihan</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
-                <form action="proses_training.php" method="POST">
+                <form id="form_mulai_training" action="proses_training.php" method="POST">
                     <div class="modal-body p-4">
                         <input type="hidden" name="aksi" value="mulai">
                         <input type="hidden" name="member_id" id="input_member_id">
@@ -521,6 +521,22 @@ function renderTrainingTable($conn, $kategori) {
     }
 
     <?php if($role_login != 'Member'): ?>
+    let mulaiButtonLocked = false;
+    $('#form_mulai_training').on('submit', function(event) {
+        const button = $('#btn_mulai');
+        if (mulaiButtonLocked || button.prop('disabled')) {
+            event.preventDefault();
+            return;
+        }
+
+        mulaiButtonLocked = true;
+        button.prop('disabled', true);
+        window.setTimeout(function() {
+            mulaiButtonLocked = false;
+            validateSesi();
+        }, 5000);
+    });
+
     function alertCheckinRequired(nama) {
         Swal.fire({ title: 'Akses Ditolak!', html: `Member <b>${nama}</b> belum Check-in.<br><span class="small text-muted">Silakan Check-in terlebih dahulu.</span>`, icon: 'warning', confirmButtonColor: '#ffc107' });
     }
