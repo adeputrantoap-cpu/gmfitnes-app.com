@@ -1,19 +1,19 @@
 <?php
 // 1. Pengaturan Database Hosting (Rumahweb)
-$host = "localhost";             // Di hosting, hampir selalu menggunakan localhost
-$user = "gmft9639_gmfitness_admin";      // Username database cPanel Anda
-$pass = "Gmf@2025";             // Password database cPanel Anda
+$host = "localhost";             
+$user = "gmft9639_gmfitness_admin";      // Username database cPanel
+$pass = "Gmf@2025";             // Password database cPanel
 $db   = "gmft9639_db_fitness";  // Nama database lengkap dengan prefix
 
 $conn = mysqli_connect($host, $user, $pass, $db);
 
 // 2. Cek Koneksi
 if (!$conn) {
-    // Pesan error lebih teknis untuk membantu debug jika gagal
+    // Pesan error untuk membantu debug jika gagal
     die("Koneksi ke database hosting gagal: " . mysqli_connect_error());
 }
 
-// 3. Set Zona Waktu (Sangat penting untuk laporan & absensi di Wonogiri)
+// 3. Set Zona Waktu
 date_default_timezone_set('Asia/Jakarta');
 
 // 4. Sinkronisasi Waktu PHP ke Database (MySQL)
