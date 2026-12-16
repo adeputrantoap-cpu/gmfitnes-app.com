@@ -48,10 +48,10 @@ echo.
 :: ====================================================================
 
 if not exist ".git" git init
-git config --global user.email "masukkan e-mail yang terdaftar pada github"
-git config --global user.name "masukkan username github anda"
+git config --global user.email "adeputrantto.ap@gmail.com"
+git config --global user.name "adeputrantoap-cpu"
 
-set /p REPO_URL="Masukkan URL Github: "
+set /p REPO_URL="Masukkan URL Github:"
 git remote remove origin >nul 2>&1
 git remote add origin %REPO_URL%
 
